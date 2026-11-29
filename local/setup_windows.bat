@@ -4,7 +4,7 @@ REM ============================================================
 REM  有明 混雑マップ ローカル運用セットアップ (Windows / RTX機)
 REM  ・必要なものを入れる
 REM  ・毎時の収集をタスクに登録する
-REM  ※「管理者として実行」してください
+REM  ※ 管理者権限は要りません (自分のアカウントのタスクとして登録する)
 REM ============================================================
 setlocal
 set DIR=%~dp0..
@@ -33,15 +33,14 @@ python -m playwright install chromium
 if errorlevel 1 (echo [警告] ブラウザの導入に失敗しました。--render なしなら動きます)
 
 echo.
-echo --- 毎時の収集をタスクに登録します
-schtasks /Create /F /TN "AriakeMonitor_Collect" /SC HOURLY /ST 00:07 ^
-  /TR "cmd /c cd /d \"%DIR%\" && python local\refresh.py --push >> local\refresh.log 2>&1" ^
-  /RL HIGHEST
-if errorlevel 1 (echo [警告] タスクの登録に失敗しました) else (echo [OK] 毎時7分に収集します)
+echo --- 毎時の収集をタスクに登録します (毎時37分)
+powershell -NoProfile -ExecutionPolicy Bypass -File local\register_task.ps1
+if errorlevel 1 (echo [警告] タスクの登録に失敗しました)
 
 echo.
-echo --- 初回の収集を今すぐ実行します
-python local\refresh.py --render
+echo --- 初回の収集を今すぐ実行して GitHub に反映します
+set PYTHONUTF8=1
+python local\refresh.py --render --push
 echo.
 echo ============================================================
 echo  セットアップ完了
@@ -50,6 +49,7 @@ echo   手元で見る      local\serve.bat
 echo   公開する        local\publish.bat   (cloudflared が要ります)
 echo   手動で更新      python local\refresh.py --push
 echo   ログ            local\refresh.log
+echo   タスク確認      schtasks /Query /TN AriakeMonitor_Collect /V /FO LIST
 echo ============================================================
 pause
 popd

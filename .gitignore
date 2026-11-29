@@ -2,3 +2,5 @@ __pycache__/
 *.pyc
 ariake.db
 _site/
+local/refresh.log
+local/refresh.log.*
