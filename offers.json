@@ -61,7 +61,7 @@
       "body": "明日から複数日の大型イベントです。朝の電車は初日がいちばん混みます。",
       "cta": "周辺の宿を見る",
       "url": "https://hb.afl.rakuten.co.jp/hgc/{RAKUTEN_ID}/?pc=https%3A%2F%2Ftravel.rakuten.co.jp%2F",
-      "provider": "楽天トラベル（もしもアフィリエイト）",
+      "provider": "楽天トラベル（楽天アフィリエイト）",
       "when": { "type": "multiday_tomorrow", "min_attendance": 10000 }
     }
   ]
