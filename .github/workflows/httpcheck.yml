@@ -29,7 +29,28 @@ jobs:
             curl -sS -o /tmp/body.html -w \
               'HTTP      %{http_code}\n最終URL   %{url_effective}\n証明書    %{ssl_verify_result} (0 なら正常)\n所要      %{time_total}s\n大きさ    %{size_download} bytes\n' \
               -L --max-time 30 "$u" || echo "取得できず"
-            echo "--- タイトルと冒頭 ---"
+            echo "--- タイトル ---"
             grep -oiE '<title>[^<]*</title>' /tmp/body.html | head -1 || true
-            grep -oiE 'ariake|混雑|konzatsu' /tmp/body.html | sort | uniq -c | head -5 || true
+            echo "--- 登録への入口 ---"
+            python3 - <<'"'"'PY'"'"'
+            import re, html
+            s = open("/tmp/body.html", encoding="utf-8", errors="replace").read()
+            want = re.compile(r"登録|申込|申し込|エントリ|はじめる|始める|sign ?up|regist|entry", re.I)
+            seen = set()
+            for m in re.finditer(r'"'"'<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>'"'"', s, re.S | re.I):
+                href, text = m.group(1), re.sub(r"<[^>]+>", "", m.group(2))
+                text = html.unescape(re.sub(r"\s+", " ", text)).strip()
+                if not text or len(text) > 40:
+                    continue
+                if not (want.search(text) or want.search(href)):
+                    continue
+                if href.startswith("#") or href in seen:
+                    continue
+                seen.add(href)
+                print(f"  {text}  ->  {href}")
+                if len(seen) >= 8:
+                    break
+            if not seen:
+                print("  (見つからず)")
+            PY
           done
