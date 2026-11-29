@@ -31,7 +31,7 @@
       "body": "この時間は周辺道路が混みます。予約しておくと、満車を探して回らずに済みます。",
       "cta": "空きを見る",
       "url": "https://ck.jp.ap.valuecommerce.com/servlet/referral?sid={SID}&pid={PID}&vc_url=https%3A%2F%2Fwww.akippa.com%2F",
-      "provider": "akippa（バリューコマース）",
+      "provider": "akippa（NAINS AFFILIATE）",
       "when": { "type": "road_busy", "min": 55 }
     },
     {
@@ -41,7 +41,7 @@
       "body": "大きなイベントがある日です。周辺の駐車場は昼前に埋まることがあります。",
       "cta": "空きを見る",
       "url": "https://ck.jp.ap.valuecommerce.com/servlet/referral?sid={SID}&pid={PID}&vc_url=https%3A%2F%2Fwww.akippa.com%2F",
-      "provider": "akippa（バリューコマース）",
+      "provider": "akippa（NAINS AFFILIATE）",
       "when": { "type": "big_event_today", "min_attendance": 15000 }
     },
     {
