@@ -141,7 +141,31 @@ def write_pages(out: str) -> int:
         f.write(summary.sitemap(BASE_URL, dates, data.get("generated_at") or ""))
     with open(os.path.join(out, "robots.txt"), "w", encoding="utf-8") as f:
         f.write(f"User-agent: *\nAllow: /\nSitemap: {BASE_URL}sitemap.xml\n")
+
+    # IndexNow の鍵。更新を検索側に直接知らせるのに使う。
+    # 「この鍵を置けるのはこのサイトの持ち主だけ」という理屈で所有権を示すので、
+    # 公開してよい (むしろ公開されていないと意味がない)。
+    key = indexnow_key()
+    if key:
+        with open(os.path.join(out, f"{key}.txt"), "w", encoding="utf-8") as f:
+            f.write(key)
+
+    # 知らせる先の一覧も書き出しておく。通知は配信が終わってから行う
+    # (まだ無いページを知らせても、見に来たときに404になるだけ)
+    with open(os.path.join(out, "urls.txt"), "w", encoding="utf-8") as f:
+        f.write(BASE_URL + "\n")
+        for d in dates:
+            f.write(f"{BASE_URL}{d.isoformat()}/\n")
     return len(dates)
+
+
+def indexnow_key() -> str:
+    """IndexNow の鍵を読む。無ければ空。"""
+    try:
+        with open(os.path.join(ROOT, "indexnow.key"), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
 
 def main() -> None:

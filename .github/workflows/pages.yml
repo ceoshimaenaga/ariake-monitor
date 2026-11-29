@@ -50,3 +50,38 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@v4
+
+      # 更新したことを検索側に直接知らせる (IndexNow)。
+      # Bing・Yandex などが対応していて、登録も認証も要らない。
+      # 鍵のファイルがサイトに置いてあることが所有権の証明になる。
+      #
+      # 必ず配信が終わってから知らせる。まだ無いページを知らせても
+      # 見に来たときに404になるだけで、かえって不利になる。
+      # 失敗してもデプロイは失敗させない (知らせるのは補助に過ぎない)。
+      - uses: actions/checkout@v4
+      - name: Notify IndexNow
+        continue-on-error: true
+        run: |
+          KEY=$(cat indexnow.key 2>/dev/null | tr -d '\r\n')
+          if [ -z "$KEY" ]; then echo "鍵が無いので知らせない"; exit 0; fi
+          python ariake/build_site.py >/dev/null
+          python - "$KEY" <<'PY'
+          import json, sys, urllib.request
+          key = sys.argv[1]
+          with open("_site/urls.txt", encoding="utf-8") as f:
+              urls = [x.strip() for x in f if x.strip()]
+          body = json.dumps({
+              "host": "konzatsu.app",
+              "key": key,
+              "keyLocation": f"https://konzatsu.app/{key}.txt",
+              "urlList": urls,
+          }).encode()
+          req = urllib.request.Request(
+              "https://api.indexnow.org/indexnow", data=body,
+              headers={"Content-Type": "application/json; charset=utf-8"})
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  print(f"知らせた: {len(urls)} 件 / HTTP {r.status}")
+          except Exception as e:
+              print(f"知らせられなかった: {e}")
+          PY
