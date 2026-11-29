@@ -11,9 +11,18 @@ GitHub Pages のワークフローから呼ばれる。手元でも
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import summary
+
+# 公開先。日ごとのページの canonical と sitemap に使う
+BASE_URL = "https://konzatsu.app/"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "_site")
@@ -68,6 +77,13 @@ def build_page() -> str:
     # Service Worker は配信するときだけ入れる。手元の開発用サーバーで
     # 登録してしまうと、直したはずのものが古いまま出て混乱するため。
     html = html.replace("</body>", SW_SNIPPET + "</body>")
+    # 予報の文章を、HTML に最初から入れておく。
+    # 地図は canvas に描いているので、検索エンジンや AI からは
+    # ただの画素に見える。同じ中身を言葉でも置いておかないと、
+    # 「11月29日の有明は混むのか」という問いに何も答えられない。
+    # 人にも読める場所に置く (隠し文字にはしない)。
+    html = html.replace("</body>", summary_section() + "</body>")
+
     # タブに出る名前は案の番号ではなくサービス名にする
     html = html.replace(
         "<title>有明 混雑モニター — 案5 ATLAS</title>",
@@ -76,6 +92,56 @@ def build_page() -> str:
         '予測を、実際の地形の地図の上に表示します。">',
     )
     return html
+
+
+SUMMARY_CSS = """
+<style>
+#summary{max-width:720px;margin:32px auto 48px;padding:0 16px;line-height:1.9}
+#summary h2{font-size:1.1rem;line-height:1.6;margin:0 0 12px}
+#summary p{margin:0 0 10px}
+#summary .note{opacity:.7;font-size:.85rem}
+#summary a{color:var(--acc,#58a6ff)}
+</style>
+"""
+
+
+def summary_section() -> str:
+    """地図ページに入れる、その日の予報の文章。"""
+    try:
+        with open(os.path.join(ROOT, "ariake.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return ""
+    dates = summary.covered_dates(data)
+    if not dates:
+        return ""
+    return SUMMARY_CSS + summary.today_block(data, dates[0], dates, BASE_URL)
+
+
+def write_pages(out: str) -> int:
+    """日ごとのページと、検索エンジン向けの案内を書き出す。
+
+    日付ごとに URL を分けるのは、「11月29日 有明 混雑」のように
+    日付を含めて探す人に、その日のページを返せるようにするため。
+    中身は人が読んで役に立つものだけ (予定・時間帯・駅の見通し)。
+    """
+    try:
+        with open(os.path.join(ROOT, "ariake.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        print("ariake.json が読めないので日ごとのページは作らない", flush=True)
+        return 0
+    dates = summary.covered_dates(data)
+    for d in dates:
+        day_dir = os.path.join(out, d.isoformat())
+        os.makedirs(day_dir, exist_ok=True)
+        with open(os.path.join(day_dir, "index.html"), "w", encoding="utf-8") as f:
+            f.write(summary.date_page(data, d, dates, BASE_URL))
+    with open(os.path.join(out, "sitemap.xml"), "w", encoding="utf-8") as f:
+        f.write(summary.sitemap(BASE_URL, dates, data.get("generated_at") or ""))
+    with open(os.path.join(out, "robots.txt"), "w", encoding="utf-8") as f:
+        f.write(f"User-agent: *\nAllow: /\nSitemap: {BASE_URL}sitemap.xml\n")
+    return len(dates)
 
 
 def main() -> None:
@@ -105,6 +171,9 @@ def main() -> None:
     print(f"basemap.json: 配信に不要な {dropped / 1024:.0f} KB を落とした", flush=True)
     for src, dst in ASSET_DIRS:
         shutil.copytree(os.path.join(ROOT, src), os.path.join(OUT, dst))
+
+    n = write_pages(OUT)
+    print(f"日ごとのページ: {n} 日分 + sitemap.xml / robots.txt", flush=True)
 
     # Jekyll に触らせない (_ で始まる名前などを消されないように)
     open(os.path.join(OUT, ".nojekyll"), "w").close()
