@@ -1,4 +1,4 @@
-# 毎時の収集タスク AriakeMonitor_Collect を登録する (再実行すると上書き)。
+﻿# 毎時の収集タスク AriakeMonitor_Collect を登録する (再実行すると上書き)。
 # setup_windows.bat から呼ばれる。管理者権限は要らない。
 #
 # 毎時 37 分にしてあるのは、クラウド (collect.yml) の毎時 7 分と同じ時刻に
