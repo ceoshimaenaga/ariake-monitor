@@ -4,11 +4,14 @@
 > 10-2 / 10-3 / 10-4 / 10-5 にまとめてある。**10-5 だけは先に読むこと**
 > （クラウド側にしか無いものの話）。
 >
-> いまの状態: **https://konzatsu.app/ で公開中**。毎時の収集はクラウドの
-> Actions が回している。RTX機の毎時タスクが実際に動くのを確かめるまで、
-> クラウド側を止めないこと（2026-10-25 に止めて21日間データが凍った）。
+> いまの状態: **https://konzatsu.app/ で公開中**。
+> **2026-11-29 16:53 JST から RTX機 (`C:\dev\ariake-monitor`) の毎時タスクが
+> 動いている**（タスクスケジューラ経由の実行で push → Pages 配信まで確認済み）。
+> クラウドの Actions も **まだ併存させている**。RTX機の毎時実行が数回連続で
+> 成功したのを `local\refresh.log` で確かめてから、2-1 の手順でクラウドを止める
+> （2026-10-25 に先に止めて21日間データが凍った）。
 
-最終更新: 2026-10-25 ／ 公開ページ: https://ceoshimaenaga.github.io/ariake-monitor/
+公開ページ: https://konzatsu.app/
 
 このファイルだけ読めば、RTX機で全部動かせるようにしてある。
 **なぜそうなっているか**（判断の経緯・捨てた案・踏んだ失敗）は [CONTEXT.md](CONTEXT.md) に別途ある。
@@ -35,20 +38,31 @@ Python標準ライブラリだけ。やっているのは31地点×72時間ぶ�
 
 ## 2. いまの運用体制
 
-**収集はすべて RTX機 が担当する。クラウドの定期実行は全部止めてある。**
+**2026-11-29 時点: RTX機とクラウドが併存している（移行の途中）。**
 
 | やること | どこで | いつ |
 |---|---|---|
-| 混雑データの収集・予測 | **RTX機** | 毎時7分（タスクスケジューラ） |
-| イベント表の読み取り（JS） | **RTX機** | `--render` を付けたときだけ |
-| 公開ページの配信 | GitHub Pages | `--push` でGitHubに反映されると自動 |
-| 観測ログの蓄積 | **RTX機** | `ariake.db`（永続） |
+| 混雑データの収集・予測 | **RTX機** | 毎時**37**分（タスク `AriakeMonitor_Collect`） |
+| 〃（併存中の保険） | クラウド `collect.yml` | 毎時7分の cron。実際は GitHub の遅延で **6〜9時間おき**にしか走っていない |
+| イベント表の読み取り（JS） | **RTX機** | 毎時タスクの中で、前回から6時間たっていれば自動（`--auto-render`） |
+| 〃 | クラウド `render.yml` | 6時間おきの cron |
+| 公開ページの配信 | GitHub Pages | `pages.yml`。main に push されると自動 |
+| 観測ログの蓄積 | **RTX機** | `ariake.db`（永続。2026-11-29 から貯め始め） |
 
-GitHub Actions のワークフローは5本とも **`schedule` をコメントアウト済み**。
-手動実行（workflow_dispatch）だけ残してある。`pages.yml` だけは push で動くので、
-RTX機が `--push` すれば公開ページが更新される。
+両方が `ariake.json` をコミットするので、`local\refresh.py` は衝突しても止まらない
+ようにしてある（収集前に origin を取り込み、送るときは手元を採る。rebase に
+失敗したら中断して次の回に任せる）。クラウド側も `pull --rebase || true` なので
+負けた回は push できずに終わるだけで、壊れはしない。
 
-> **なぜ止めたか**: RTX機とクラウドが両方毎時動くと `ariake.json` を取り合って衝突する。
+### 2-1. クラウドを止める手順（RTX機の毎時実行が安定したら）
+
+1. `local\refresh.log` で、タスクの回（`===== ... refresh --push --auto-render =====`）が
+   **連続して「反映: OK」か「データに変更なし」で終わっている**ことを確かめる。
+   `schtasks /Query /TN AriakeMonitor_Collect /V /FO LIST` の Last Result が 0 であること
+2. `.github/workflows/collect.yml` と `render.yml` の `schedule:` の2行をコメントアウトして push
+3. `pages.yml`（push で動く）と手動実行（workflow_dispatch）はそのまま残す
+
+> **戻すとき**は 9 章「クラウドに戻したい」。
 
 ---
 
@@ -70,12 +84,24 @@ git clone https://github.com/ceoshimaenaga/ariake-monitor C:\dev\ariake-monitor
 
 ### 3-3. セットアップ実行
 
-`local\setup_windows.bat` を **管理者として実行**。以下が自動で走る。
+`local\setup_windows.bat` を実行（**管理者権限は要らない**。自分のアカウントの
+タスクとして登録する）。以下が自動で走る。
 
 1. `pip install -r requirements.txt`
 2. `pip install playwright` → `playwright install chromium`（初回は数分）
-3. タスクスケジューラに `AriakeMonitor_Collect` を登録（毎時7分）
-4. 初回の収集を `--render` 付きで1回実行
+3. `local\register_task.ps1` でタスクスケジューラに `AriakeMonitor_Collect` を登録
+   （毎時**37分**。クラウドの7分と同時刻に送り合わないため）
+4. 初回の収集を `--render --push` で1回実行
+
+タスクが呼ぶのは `local\collect_hourly.bat`（`refresh.py --push --auto-render`）。
+**この bat は ASCII だけで書いてある**: cmd.exe は `chcp 65001` と日本語が混ざった
+bat で読み位置がずれ、行を途中で切って落ちる（実機で踏んだ）。日本語の説明は
+`refresh.py` 側に書く。
+
+2026-11-29 に RTX機で実機確認済み: 手順 1〜4 と、タスクスケジューラ経由の実行
+→ push → `pages.yml` → https://konzatsu.app/ の更新まで通った。
+ログインしているときだけ動く設定（他のタスクと同じ）。PC がスリープや停止
+から戻ったら、逃した回を1回だけ取り返す。
 
 ### 3-4. GitHub への push 設定
 
@@ -98,11 +124,14 @@ HTTPS なら初回 push でブラウザ認証が出る。通らなければ Pers
 |---|---|
 | 手元で地図を見る | `local\serve.bat` → http://localhost:8787/ |
 | **地図を直す** | `local\dev.bat` → 保存してブラウザ再読み込みで反映 |
-| いますぐ更新して公開 | `python local\refresh.py --push` |
+| いますぐ更新して公開 | `python local\refresh.py --push`（または `local\collect_hourly.bat`） |
 | イベント表も読み直す | `python local\refresh.py --push --render` |
-| この PC から直接公開 | `local\publish.bat`（cloudflared） |
-| 動いているか見る | `local\refresh.log` |
-| タスクの状態を見る | `schtasks /Query /TN AriakeMonitor_Collect` |
+| この PC から直接公開 | `local\publish.bat`（cloudflared。未導入・未検証） |
+| 動いているか見る | `local\refresh.log`（UTF-8。5MB で `.1` に世代交代） |
+| タスクの状態を見る | `schtasks /Query /TN AriakeMonitor_Collect /V /FO LIST`（Last Result が 0 なら成功） |
+| タスクを登録し直す | `powershell -ExecutionPolicy Bypass -File local\register_task.ps1` |
+
+手で `refresh.py` を叩くときは `set PYTHONUTF8=1` を先に（タスクの bat は自動でやる）。
 
 ### デザインを直すとき
 
@@ -129,7 +158,7 @@ ariake-monitor/
 │  ├ 5-atlas.html      ★地図ページの原本。デザインはここだけ直せばいい
 │  ├ basemap.json      OSM の地形（建物2,415 / 道路899 / 公園494 …）
 │  └ icons/png/        建物イラスト11枚
-├ local/               ★RTX機用。setup / refresh / serve / dev / publish
+├ local/               ★RTX機用。setup / register_task / collect_hourly / refresh / serve / dev / publish
 ├ ariake-common.js     色・レベル・パーソナライズの共通処理
 ├ ariake-settings.js   「マイ設定」パネル
 ├ ariake.json          出力データ（これが公開される）
@@ -197,15 +226,17 @@ ariake-monitor/
 
 他の29地点は実際の建物の輪郭に合わせ済み（最大1km ずれていたのを修正）。
 
-### 8-2. Windows実機で未検証
+### 8-2. Windows実機で未検証のもの
 
-`local\*.bat` は**この環境では実行できていない**（Linuxコンテナのため）。
-`refresh.py` の通し実行だけは確認済み（収集→予測→サイト組み立てが成功）。
+2026-11-29 に `collect_hourly.bat` / `register_task.ps1` / `refresh.py --push --render`
+は RTX機で実機確認した。**`serve.bat` / `dev.bat` / `publish.bat` と
+`setup_windows.bat` の通し実行はまだ**。これらは日本語を含む bat なので、3-3 に
+書いた cmd.exe の読み位置ずれで落ちる可能性がある（落ちたら ASCII に直す）。
 転んだら `local\refresh.log` を見る。
 
 ### 8-3. 観測ログがまだ浅い
 
-`ariake.db` は gitignore なので、RTX機で**ゼロから貯め直しになる**。
+`ariake.db` は gitignore なので、RTX機で**ゼロから貯め直し**（2026-11-29 開始）。
 貯まるほど平常値の精度が上がるので、動かし続けるほど良くなる。
 （クラウドのキャッシュは揮発していたので、どのみち長期の蓄積は無かった）
 
