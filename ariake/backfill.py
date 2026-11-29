@@ -100,8 +100,8 @@ CDX = ("https://web.archive.org/cdx/search/cdx?url={url}"
 WB = "https://web.archive.org/web/{ts}id_/{url}"
 
 
-PAUSE = 3.0        # 1回ごとに空ける秒数
-TRIES = 3          # 拒否されたときに試す回数
+PAUSE = 5.0        # 1回ごとに空ける秒数
+TRIES = 4          # 拒否されたときに試す回数
 BACKOFF = 8.0      # 拒否されたあと待つ秒数 (回を追うごとに倍)
 
 
