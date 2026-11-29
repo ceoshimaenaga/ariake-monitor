@@ -343,11 +343,19 @@ FORECAST_HOURS = 24 * 7
 #   month_param: 月送りのクエリ (…?ym=202610 等)。{ym} が YYYYMM に置換される。
 #   スクレイパは JSON-LD(schema.org/Event) → ヒューリスティック解析 の順に試す。
 #   サイト改修で取れなくなっても collect は止まらず、warnings に記録される。
+#
+#   archive_* は過去の取り込み (ariake/backfill.py) だけが読む。毎時の収集は見ない。
+#   archive_urls:     保存版を探す URL (無ければ urls と同じ)
+#   archive_prefixes: この文字列で始まる URL の保存版を全部読む
+#                     (ページ送りの ?page=N や、キャッシュ避けの ?_=… が付く API 向け)
 # ---------------------------------------------------------------------------
 EVENT_SOURCES: list[dict] = [
+    # 一覧は 1 ページ 10 件で、2 ページ目以降は search.php?page=N
+    # (アーカイブに保存されているページ番号は月によってまばら)
     {"venue": "bigsight", "label": "東京ビッグサイト 公式イベントカレンダー",
      "urls": ["https://www.bigsight.jp/visitor/event/"],
      "month_param": "https://www.bigsight.jp/visitor/event/?ym={ym}",
+     "archive_prefixes": ["https://www.bigsight.jp/visitor/event/search.php"],
      "months": 3, "default_open": "10:00", "default_end": "17:00"},
 
     # 有明コロシアム/有明テニスの森は東京港埠頭(海上公園なび)が一覧を出している
@@ -372,8 +380,14 @@ EVENT_SOURCES: list[dict] = [
      "urls": ["https://ariake-arena.tokyo/event/"], "render": True,
      "default_open": "17:00", "default_end": "20:30"},
 
+    # 劇場ページ自体には公演の日付が無い (施設案内だけ)。公演の一覧はサイト全体の
+    # JSON (api_stage_list) で、劇場コード geki_grp_code=4026 の行が有明四季劇場。
+    # 過去の取り込みはその JSON の保存版を読む (劇場ページの保存版は読んでも 0 件)。
     {"venue": "shiki_ariake", "label": "有明四季劇場 (要描画)",
      "urls": ["https://www.shiki.jp/theatres/4026/"], "render": True,
+     "archive_urls": [],
+     "archive_prefixes": ["https://www.shiki.jp/api_stage_list"],
+     "theatre_code": "4026",
      "default_open": "12:30", "default_end": "16:00"},
 
     # 有明GYM-EX は単独のイベントページが存在しないため manual_events.json で補う

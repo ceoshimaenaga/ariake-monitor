@@ -67,8 +67,26 @@ def _iso(y: int, m: int, d: int) -> str | None:
         return None
 
 
+# 和暦と全角数字。海上公園なび (有明コロシアム) は「令和8年5月17日」と書く。
+# 西暦に直してから読まないと、年が読めずに推定年 (今日基準) になってしまう。
+_ZEN2HAN = str.maketrans("０１２３４５６７８９", "0123456789")
+RE_ERA = re.compile(r"(令和|平成|昭和)\s*(元|\d{1,2})\s*年")
+_ERA_BASE = {"令和": 2018, "平成": 1988, "昭和": 1925}
+
+
+def _western(text: str) -> str:
+    """全角数字を半角に、和暦の年を西暦に直す。"""
+    text = text.translate(_ZEN2HAN)
+
+    def repl(m):
+        n = 1 if m.group(2) == "元" else int(m.group(2))
+        return f"{_ERA_BASE[m.group(1)] + n}年"
+    return RE_ERA.sub(repl, text)
+
+
 def parse_date_range(text: str, today: date) -> tuple[str, str] | None:
     """テキストから開始日・終了日 (YYYY-MM-DD) を取り出す。"""
+    text = _western(text)
     m = RE_FULL_RANGE.search(text)
     if m:
         y1, m1, d1, y2, m2, d2 = m.groups()
@@ -226,6 +244,65 @@ def from_ics(text: str, venue: str, src: dict) -> list[dict]:
         elif ":" in line:
             k, v = line.split(":", 1)
             cur[k.split(";")[0]] = v
+    return events
+
+
+# --- 2b) 劇団四季の公演一覧 JSON (api_stage_list) ------------------------------
+# 劇場ページ (theatres/4026/) は施設案内だけで公演の日付を持たない。
+# 公演はサイト全体の JSON にあり、各行が「演目 × 劇場 × 公演期間」。
+#   {"results": [{"id": …, "name": "東京", "stages": [
+#       {"geki_grp_code": "4026", "koen_name": "ライオンキング 東京",
+#        "theater_name": "有明四季劇場", "from": "20260701", "to": "20270630",
+#        "applause_url": "/applause/lionking/", …}, …]}, …]}
+# 期間はロングランの 1 シーズン (半年〜1年) 単位。日ごとの回数は持たない。
+# 入れ子の深さ (地域 → 公演) は変わりうるので、階層を問わず劇場コードで拾う。
+def _walk_stages(node, out: list) -> None:
+    if isinstance(node, list):
+        for x in node:
+            _walk_stages(x, out)
+    elif isinstance(node, dict):
+        if "geki_grp_code" in node and "koen_name" in node:
+            out.append(node)
+            return
+        for v in node.values():
+            if isinstance(v, (list, dict)):
+                _walk_stages(v, out)
+
+
+def from_shiki_api(text: str, venue: str, src: dict, today: date) -> list[dict]:
+    try:
+        data = json.loads(text)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    rows: list[dict] = []
+    _walk_stages(data, rows)
+    code = str(src.get("theatre_code") or "")
+    events = []
+    for row in rows:
+        if code and str(row.get("geki_grp_code") or "") != code:
+            continue
+        title = re.sub(r"\s+", " ", str(row.get("koen_name") or "")).strip()
+        s, e = str(row.get("from") or ""), str(row.get("to") or "")
+        if len(title) < 2 or not re.fullmatch(r"\d{8}", s):
+            continue
+        start = _iso(int(s[:4]), int(s[4:6]), int(s[6:]))
+        end = _iso(int(e[:4]), int(e[4:6]), int(e[6:])) if re.fullmatch(r"\d{8}", e) else None
+        if not start:
+            continue
+        end = max(start, end or start)
+        days = (date.fromisoformat(end) - date.fromisoformat(start)).days + 1
+        n, label = estimate_scale(title, venue, days)
+        href = row.get("applause_url") or ""
+        if href.startswith("/"):
+            from urllib.parse import urljoin
+            href = urljoin("https://www.shiki.jp/", href)
+        events.append({
+            "venue": venue, "title": title[:120], "url": href or src["urls"][0],
+            "start_date": start, "end_date": end,
+            "open_time": None,
+            "start_time": src.get("default_open"), "end_time": src.get("default_end"),
+            "est_attendance": n, "scale_label": label, "source": "shiki_api",
+        })
     return events
 
 

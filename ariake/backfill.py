@@ -33,9 +33,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
-from datetime import date
+from datetime import date, timedelta
 from urllib.parse import quote
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
@@ -103,9 +104,12 @@ WB = "https://web.archive.org/web/{ts}id_/{url}"
 PAUSE = 5.0        # 1回ごとに空ける秒数
 TRIES = 4          # 拒否されたときに試す回数
 BACKOFF = 8.0      # 拒否されたあと待つ秒数 (回を追うごとに倍)
+# 一覧 (CDX) の問い合わせは応答が遅い。とくに前方一致 (…*) は索引を広く
+# なめるため、既定の 20 秒では間に合わずに切れることがあった (2026-11-29 実測)。
+CDX_TIMEOUT = 60
 
 
-def wayback(url: str):
+def wayback(url: str, timeout: int | None = None):
     """アーカイブに1回問い合わせる。間を空け、拒否されたら少し待って試す。
 
     返り値は応答か None。None は「拒否された/届かなかった」であって、
@@ -114,7 +118,7 @@ def wayback(url: str):
     wait = BACKOFF
     for i in range(TRIES):
         time.sleep(PAUSE)
-        r = fetch(url)
+        r = fetch(url, timeout=timeout) if timeout else fetch(url)
         if r is not None:
             return r
         if i < TRIES - 1:
@@ -129,7 +133,7 @@ def snapshots(url: str, ym: str, limit: int = 2):
     返り値は (日時の並び, 届いたか)。届かなかったときは ([], False) で、
     これは「保存版が無い」 ([], True) とは区別する。
     """
-    r = wayback(CDX.format(url=quote(url, safe=""), ym=ym, limit=limit))
+    r = wayback(CDX.format(url=quote(url, safe=""), ym=ym, limit=limit), CDX_TIMEOUT)
     if r is None:
         return [], False
     try:
@@ -143,27 +147,96 @@ def snapshots(url: str, ym: str, limit: int = 2):
     return [row[i] for row in rows[1:] if len(row) > i], True
 
 
+# 前方一致で探すときの問い合わせ。collapse は urlkey (URL ごとに最初の 1 版)。
+# (collapse=timestamp だと URL をまたいで隣の行も畳むので、同じ月に保存された
+#  別ページ (?page=2 と ?page=3) が 1 行に潰れてしまう)
+CDX_PREFIX = ("https://web.archive.org/cdx/search/cdx?url={url}*"
+              "&from={ym}01&to={ym}31&output=json&limit={limit}"
+              "&filter=statuscode:200&collapse=urlkey")
+RE_CACHE_BUSTER = re.compile(r"([?&])_=\d+(&|$)")
+
+
+def _page_key(url: str) -> str:
+    """同じページを指す URL をひとつにまとめる鍵 (キャッシュ避けの ?_=… を除く)。"""
+    url = RE_CACHE_BUSTER.sub(lambda m: m.group(1) if m.group(2) else "", url)
+    return url.rstrip("?&")
+
+
+def snapshots_by_prefix(prefix: str, ym: str, limit: int = 200):
+    """その月に保存された、prefix で始まる URL ごとの最初の版を返す。
+
+    返り値は ({URL: 日時}, 届いたか)。snapshots() と同じく、届かなかった
+    ときは ({}, False) で、「保存版が無い」 ({}, True) とは区別する。
+    """
+    r = wayback(CDX_PREFIX.format(url=quote(prefix, safe=""), ym=ym, limit=limit),
+                CDX_TIMEOUT)
+    if r is None:
+        return {}, False
+    try:
+        rows = json.loads(r.text or "[]")
+    except json.JSONDecodeError:
+        return {}, True
+    if len(rows) < 2:
+        return {}, True
+    head = rows[0]
+    ti = head.index("timestamp") if "timestamp" in head else 1
+    ui = head.index("original") if "original" in head else 2
+    found: dict[str, str] = {}
+    for row in rows[1:]:
+        if len(row) <= max(ti, ui):
+            continue
+        url, ts = row[ui], row[ti]
+        # 一覧の本体でないもの (画像など) は読まない
+        if re.search(r"\.(png|jpe?g|gif|svg|css|js|ico|pdf)(\?|$)", url, re.I):
+            continue
+        key = _page_key(url)
+        if key not in found or ts < found[key][0]:
+            found[key] = (ts, url)
+    return {u: ts for ts, u in found.values()}, True
+
+
 def archived_pages(src: dict, first: date):
     """その月に保存されていたページを返す。
 
-    返り値は (ページの並び, 届いたか)。届かなかったときと、
-    保存版が無かったときを呼び出し側で言い分けられるようにする。
+    返り値は (ページの並び, 届いたか, 届かなかったページ数)。
+    「届かなかった」と「保存版が無かった」を呼び出し側で言い分けられるようにする。
+    ページの並びの各要素は (見出し, 本文)。
+
+    探す先は 2 種類:
+      - archive_urls (無ければ urls): その URL そのものの保存版。月に 1 版で足りる
+      - archive_prefixes: その文字列で始まる URL の保存版を全部 (ページ送りの
+        ?page=N や、?_=… が毎回変わる API)。ページごとに 1 版
     """
-    out, reached = [], True
+    out, reached, missed = [], True, 0
     ym = f"{first:%Y%m}"
-    for url in src.get("urls", []):
+    for url in src.get("archive_urls", src.get("urls", [])):
         ts_list, ok = snapshots(url, ym)
         if not ok:
             reached = False
             continue
+        got = False
         for ts in ts_list:
             r = wayback(WB.format(ts=ts, url=url))
             if r is None or not r.text:
                 continue
             out.append((f"保存版 {ts[:8]}", r.text))
+            got = True
             # 同じ月に何版もある場合、最初に中身が取れた版で足りる
             break
-    return out, reached
+        if ts_list and not got:
+            missed += 1
+    for prefix in src.get("archive_prefixes", []):
+        pages, ok = snapshots_by_prefix(prefix, ym)
+        if not ok:
+            reached = False
+            continue
+        for url, ts in sorted(pages.items()):
+            r = wayback(WB.format(ts=ts, url=url))
+            if r is None or not r.text:
+                missed += 1
+                continue
+            out.append((f"保存版 {ts[:8]} {url[len(prefix):] or prefix}", r.text))
+    return out, reached, missed
 
 
 def check_archive() -> None:
@@ -222,6 +295,8 @@ def extract(body: str, venue: str, src: dict, ref: date) -> list[dict]:
     """
     if body.lstrip().startswith("BEGIN:VCALENDAR"):
         return ev_mod.from_ics(body, venue, src)
+    if src.get("theatre_code") and body.lstrip().startswith(("{", "[")):
+        return ev_mod.from_shiki_api(body, venue, src, ref)
     found = ev_mod.from_jsonld(body, venue, src, ref)
     if not found:
         found = ev_mod.from_records(body, venue, src, ref)
@@ -244,26 +319,42 @@ def run(d_from: date, d_to: date, dry: bool, only: str | None,
     history = load_history(path)
     before = len(history)
     added, rows = 0, []
+    # 依頼された範囲 (開始月の1日 〜 終了月の末日)。
+    # 保存版には前後の月の予定も載っている (ビッグサイトの 6 ページ目は 3 週間先、
+    # 四季の公演期間は 1 年)。保存された月で切ると、他の月に保存版が無いときに
+    # そこに載っていた分を捨ててしまうので、範囲に重なるものは全部拾う。
+    # 同じイベントが複数の月の保存版に載っていても、鍵が同じなら 1 件に落ちる。
+    range_lo = d_from.isoformat()
+    range_hi = (date(d_to.year + (d_to.month == 12), d_to.month % 12 + 1, 1)
+                - timedelta(days=1)).isoformat()
+    span = f"{d_from:%Y-%m}〜{d_to:%Y-%m}"
+    # 1 回の実行は長い (15〜30 分)。会場ごとに終わった時点で出しておき、
+    # 途中で止めても、そこまでの結果が読めるようにする。
+    print(f"=== 過去イベントの取り込み {span}"
+          f"{' (書き込まず)' if dry else ''} ===", flush=True)
+    print("(月ごとの数字はその月の保存版から拾えた件数。範囲に重なる予定は"
+          "前後の月のものも拾うので、月をまたいで同じイベントを数えることがある。"
+          "会場の合計は重複を除いた数)", flush=True)
     for src in config.EVENT_SOURCES:
         venue = src["venue"]
         if only and venue != only:
             continue
 
-        per_month, got_total = [], 0
+        per_month, venue_keys = [], set()
         for first in months_between(d_from, d_to):
             ym = f"{first:%Y-%m}"
-            pages, reached = archived_pages(src, first)
+            pages, reached, missed = archived_pages(src, first)
             if not pages:
-                per_month.append(f"{ym}:" + ("保存版なし" if reached else "届かず"))
+                per_month.append(f"{ym}:" + ("保存版なし" if reached and not missed
+                                            else "届かず"))
                 continue
 
             found = []
             for _label, body in pages:
                 found += [e for e in extract(body, venue, src, first) if keep(e)]
 
-            # 保存版には前後の月の予定も載っている。依頼した月の分だけ数える。
             found = [e for e in found
-                     if e["start_date"][:7] == ym or e["end_date"][:7] == ym]
+                     if e["start_date"] <= range_hi and e["end_date"] >= range_lo]
 
             # 同一イベントは期間の広い方を残す (collect.py と同じ)
             merged: dict[tuple, dict] = {}
@@ -276,6 +367,7 @@ def run(d_from: date, d_to: date, dry: bool, only: str | None,
             for e in merged.values():
                 rec = {f: e.get(f) for f in FIELDS}
                 key = (rec["venue"], rec["title"], rec["start_date"])
+                venue_keys.add(key)
                 prev = history.get(key)
                 if prev is None:
                     history[key] = rec
@@ -286,16 +378,17 @@ def run(d_from: date, d_to: date, dry: bool, only: str | None,
                     for f in FIELDS:
                         if prev.get(f) in (None, "") and rec.get(f) not in (None, ""):
                             prev[f] = rec[f]
-            per_month.append(f"{ym}:{len(merged)}")
-            got_total += len(merged)
+            note = f"{len(pages)}頁" if len(pages) > 1 else ""
+            if missed:
+                note += f"{',' if note else ''}{missed}頁届かず"
+            if not reached:
+                # 一覧 (CDX) のどれかが届かなかった。取れた頁の分だけ数えている
+                note += f"{',' if note else ''}一覧届かず"
+            per_month.append(f"{ym}:{len(merged)}" + (f"({note})" if note else ""))
 
-        rows.append((venue, got_total, " ".join(per_month)))
+        rows.append((venue, len(venue_keys), " ".join(per_month)))
+        print(f"{venue:<18} {len(venue_keys):>5}  {' '.join(per_month)}", flush=True)
 
-    span = f"{d_from:%Y-%m}〜{d_to:%Y-%m}"
-    print(f"=== 過去イベントの取り込み {span}"
-          f"{' (書き込まず)' if dry else ''} ===", flush=True)
-    for venue, n, detail in rows:
-        print(f"{venue:<18} {str(n):>5}  {detail}", flush=True)
     print(f"今回見つけた合計 {sum(r[1] for r in rows if isinstance(r[1], int))} 件", flush=True)
     print(f"記録: {before} 件 → {len(history)} 件 (新規 {added})", flush=True)
 
