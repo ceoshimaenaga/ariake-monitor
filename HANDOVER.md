@@ -38,29 +38,33 @@ Python標準ライブラリだけ。やっているのは31地点×72時間ぶ�
 
 ## 2. いまの運用体制
 
-**2026-11-29 時点: RTX機とクラウドが併存している（移行の途中）。**
+**2026-11-30 から、収集は RTX機だけ。クラウドの定期実行は止めてある。**
 
 | やること | どこで | いつ |
 |---|---|---|
 | 混雑データの収集・予測 | **RTX機** | 毎時**37**分（タスク `AriakeMonitor_Collect`） |
-| 〃（併存中の保険） | クラウド `collect.yml` | 毎時7分の cron。実際は GitHub の遅延で **6〜9時間おき**にしか走っていない |
 | イベント表の読み取り（JS） | **RTX機** | 毎時タスクの中で、前回から6時間たっていれば自動（`--auto-render`） |
-| 〃 | クラウド `render.yml` | 6時間おきの cron |
 | 公開ページの配信 | GitHub Pages | `pages.yml`。main に push されると自動 |
 | 観測ログの蓄積 | **RTX機** | `ariake.db`（永続。2026-11-29 から貯め始め） |
 
-両方が `ariake.json` をコミットするので、`local\refresh.py` は衝突しても止まらない
-ようにしてある（収集前に origin を取り込み、送るときは手元を採る。rebase に
-失敗したら中断して次の回に任せる）。クラウド側も `pull --rebase || true` なので
-負けた回は push できずに終わるだけで、壊れはしない。
+クラウドの `collect.yml`（毎時7分）と `render.yml`（6時間おき）は **`schedule` を
+コメントアウト済み**。手動実行（workflow_dispatch）だけ残してある。
+`pages.yml` は push で動くので、RTX機が `--push` すれば公開ページが更新される。
 
-### 2-1. クラウドを止める手順（RTX機の毎時実行が安定したら）
+`local\refresh.py` は、クラウドと併存していた間に ariake.json を取り合っても
+止まらないように書いてある（収集前に origin を取り込み、送るときは手元を採る。
+rebase に失敗したら中断して次の回に任せる）。止めた後もそのまま有効で、
+別のセッションが push したコードを毎時取り込む役も兼ねる。
 
-1. `local\refresh.log` で、タスクの回（`===== ... refresh --push --auto-render =====`）が
-   **連続して「反映: OK」か「データに変更なし」で終わっている**ことを確かめる。
-   `schtasks /Query /TN AriakeMonitor_Collect /V /FO LIST` の Last Result が 0 であること
-2. `.github/workflows/collect.yml` と `render.yml` の `schedule:` の2行をコメントアウトして push
-3. `pages.yml`（push で動く）と手動実行（workflow_dispatch）はそのまま残す
+### 2-1. 併存から切り替えた記録（2026-11-30）
+
+1. 2026-11-29 16:53 に RTX機のタスクを登録し、クラウドと併存させた
+2. 17:37 からの定時実行が **28回連続で「反映: OK」**（Last Result 0）なのを
+   `local\refresh.log` で確かめた。この間に見つけて直したもの:
+   - タスク経由だけブラウザの読み取りが「実行ファイルが無い」で落ちた
+     （3-3 の `.playwright` の話。11-30 19:31 に直って成功を確認）
+   - 祝日 API の接続が毎時のうち数回切れた → `util.fetch()` に1回だけ再試行を足した
+3. 2026-11-30 に `collect.yml` と `render.yml` の `schedule:` をコメントアウトして push
 
 > **戻すとき**は 9 章「クラウドに戻したい」。
 
@@ -88,7 +92,12 @@ git clone https://github.com/ceoshimaenaga/ariake-monitor C:\dev\ariake-monitor
 タスクとして登録する）。以下が自動で走る。
 
 1. `pip install -r requirements.txt`
-2. `pip install playwright` → `playwright install chromium`（初回は数分）
+2. `pip install playwright` → `playwright install chromium`（初回は数分）。
+   **ブラウザの置き場はリポジトリ内の `.playwright\`**（gitignore 済み、約450MB）。
+   Playwright の既定 `%LOCALAPPDATA%\ms-playwright` にすると、Claude のサンドボックス
+   から入れた場合に実機から見えない場所へ書かれ、タスクからは「実行ファイルが無い」
+   になる（2026-11-30 に実機で確認）。`ariake\render.py` が `PLAYWRIGHT_BROWSERS_PATH`
+   をこの場所に固定するので、手で入れ直すときも同じ場所になる
 3. `local\register_task.ps1` でタスクスケジューラに `AriakeMonitor_Collect` を登録
    （毎時**37分**。クラウドの7分と同時刻に送り合わないため）
 4. 初回の収集を `--render --push` で1回実行
@@ -98,8 +107,8 @@ git clone https://github.com/ceoshimaenaga/ariake-monitor C:\dev\ariake-monitor
 bat で読み位置がずれ、行を途中で切って落ちる（実機で踏んだ）。日本語の説明は
 `refresh.py` 側に書く。
 
-2026-11-29 に RTX機で実機確認済み: 手順 1〜4 と、タスクスケジューラ経由の実行
-→ push → `pages.yml` → https://konzatsu.app/ の更新まで通った。
+2026-11-29〜30 に RTX機で実機確認済み: 手順 1〜4 と、タスクスケジューラ経由の実行
+（ブラウザ読み取り込み）→ push → `pages.yml` → https://konzatsu.app/ の更新まで通った。
 ログインしているときだけ動く設定（他のタスクと同じ）。PC がスリープや停止
 から戻ったら、逃した回を1回だけ取り返す。
 

@@ -7,9 +7,12 @@ name: ariake-render
 # イベントスケジュールは1日に何度も変わるものではないので、これで十分。
 
 # RTX 機が実際に動き出すまでは止めない (collect.yml と同じ理由)。
+# 6 時間おきの読み取りも RTX 機に移した (毎時タスクが --auto-render で、前回
+# から 6 時間たっていれば読む)。2026-11-30 に schedule を止めた。戻すときは
+# collect.yml と同じくコメントを外す。
 on:
-  schedule:
-    - cron: "17 */6 * * *"
+  # schedule:
+  #   - cron: "17 */6 * * *"
   workflow_dispatch:
 
 permissions:
