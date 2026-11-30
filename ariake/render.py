@@ -33,6 +33,15 @@ from util import UA, now_jst                               # noqa: E402
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rendered_events.json")
 WAIT_MS = 4000          # 描画待ち
 
+# ブラウザの置き場はリポジトリ内 (.playwright/、gitignore 済み) に固定する。
+# Playwright の既定 %LOCALAPPDATA%\ms-playwright に入れると、Claude の
+# サンドボックスから入れた場合に実機から見えない場所へ書かれ、タスク
+# スケジューラからは「実行ファイルが無い」と失敗した (2026-11-30 に実機で確認)。
+# リポジトリ内なら、誰がどこから入れても同じ場所を指す。
+# 入れ直すとき: set PLAYWRIGHT_BROWSERS_PATH=<repo>\.playwright && python -m playwright install chromium
+PW_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".playwright")
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", PW_DIR)
+
 
 def render_html(page, url: str) -> str:
     page.goto(url, wait_until="domcontentloaded", timeout=45000)

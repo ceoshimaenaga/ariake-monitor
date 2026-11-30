@@ -28,6 +28,8 @@ if errorlevel 1 (echo [エラー] pip install に失敗しました & pause & po
 
 echo.
 echo --- ブラウザを入れます (イベント表の読み取り用。初回のみ数分かかります)
+REM 置き場はリポジトリ内の .playwright (理由は ariake\render.py の冒頭)
+set PLAYWRIGHT_BROWSERS_PATH=%DIR%\.playwright
 python -m pip install playwright
 python -m playwright install chromium
 if errorlevel 1 (echo [警告] ブラウザの導入に失敗しました。--render なしなら動きます)

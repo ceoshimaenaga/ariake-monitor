@@ -4,3 +4,4 @@ ariake.db
 _site/
 local/refresh.log
 local/refresh.log.*
+.playwright/

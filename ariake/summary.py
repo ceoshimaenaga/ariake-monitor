@@ -191,12 +191,58 @@ def hourly_rows(data: dict, d: date, spot_key: str | None = None) -> list[tuple[
 # 文章と同じ中身を、機械向けの形でもう一度言っているだけで、
 # 人に見せない情報を混ぜてはいけない (それは偽装になる)。
 # ---------------------------------------------------------------------------
+
+# 会場のイラスト (designs/icons/png → 配信時は icons/png/)。Event の image に使う。
+# 実際の建物の写真を参照して描いたもので、会場を表す絵として偽りがない。
+VENUE_IMAGES = {"bigsight", "ariake_arena", "ariake_coliseum", "garden_theater",
+                "shiki_ariake", "ariake_garden"}
+def _venue_address(venue: str) -> dict:
+    """会場の住所。config の place_address (番地まで) があればそれを使う。"""
+    addr = {"@type": "PostalAddress", "addressLocality": "江東区",
+            "addressRegion": "東京都", "addressCountry": "JP"}
+    try:
+        import config
+        full = (config.SPOTS.get(venue) or {}).get("place_address") or ""
+    except Exception:                                       # noqa: BLE001
+        full = ""
+    # "東京都江東区有明3-11-1" → 都 / 区 / 番地 に分ける (港区・品川区の会場もある)
+    if full.startswith("東京都"):
+        rest = full[len("東京都"):]
+        for ward in ("江東区", "港区", "品川区"):
+            if rest.startswith(ward):
+                addr["addressLocality"] = ward
+                addr["streetAddress"] = rest[len(ward):]
+                break
+    return addr
+
+
+def _event_description(e: dict, d: date) -> str:
+    """Event の description。ページ本文が言っていることだけを言う。"""
+    venue = e.get("venue_name") or ""
+    s = f"{venue}で開かれる予定のイベントです。"
+    if e.get("start_time"):
+        s += f"開始は{e['start_time']}。"
+    if (e.get("end_date") or e.get("start_date")) != e.get("start_date"):
+        s += f"{parse_date(e['start_date']).month}月{parse_date(e['start_date']).day}日から" \
+             f"{parse_date(e['end_date']).month}月{parse_date(e['end_date']).day}日まで。"
+    s += f"{jp_date(d)}の{venue}と周辺の駅・道路・施設の混雑予報をこのページに載せています。"
+    return s
+
+
 def jsonld(data: dict, d: date, base: str) -> str:
     items = []
     for e in events_on(data, d):
+        venue = e.get("venue") or ""
         ev = {
             "@type": "Event",
             "name": e.get("title"),
+            # Search Console が「description / image が無い」と推奨で指摘した
+            # (2026-11-29)。organizer / performer / offers も指摘されたが、
+            # 主催者・出演者・券の情報は集めていないので書かない。
+            # 無いものを埋めると偽装になる。
+            "description": _event_description(e, d),
+            "image": f"{base}icons/png/{venue}.png" if venue in VENUE_IMAGES
+                     else f"{base}app/icon-512.png",
             "startDate": e.get("start_date"),
             "endDate": e.get("end_date") or e.get("start_date"),
             "eventStatus": "https://schema.org/EventScheduled",
@@ -204,9 +250,7 @@ def jsonld(data: dict, d: date, base: str) -> str:
             "location": {
                 "@type": "Place",
                 "name": e.get("venue_name"),
-                "address": {"@type": "PostalAddress",
-                            "addressLocality": "江東区", "addressRegion": "東京都",
-                            "addressCountry": "JP"},
+                "address": _venue_address(venue),
             },
         }
         if e.get("start_time"):

@@ -46,18 +46,24 @@ def fetch(url: str, *, params=None, headers=None, timeout: int = HTTP_TIMEOUT):
     hdrs = {"User-Agent": UA, "Accept-Language": "ja,en;q=0.8"}
     if headers:
         hdrs.update(headers)
-    try:
-        r = requests.get(url, params=params, headers=hdrs, timeout=timeout)
-        _last_hit[host] = time.time()
-        if r.status_code >= 400:
-            print(f"  ! {r.status_code} {url}", flush=True)
-            return None
-        r.encoding = r.apparent_encoding or r.encoding
-        return r
-    except Exception as e:                                  # noqa: BLE001
-        _last_hit[host] = time.time()
-        print(f"  ! fetch失敗 {url}: {e}", flush=True)
-        return None
+    # 接続が途中で切られる (ConnectionReset) ことが、祝日 API で毎時のうち
+    # 数回あった (RTX機、2026-11-29〜30)。一過性なので、少し待って一度だけやり直す。
+    for attempt in (1, 2):
+        try:
+            r = requests.get(url, params=params, headers=hdrs, timeout=timeout)
+            _last_hit[host] = time.time()
+            if r.status_code >= 400:
+                print(f"  ! {r.status_code} {url}", flush=True)
+                return None
+            r.encoding = r.apparent_encoding or r.encoding
+            return r
+        except Exception as e:                              # noqa: BLE001
+            _last_hit[host] = time.time()
+            print(f"  ! fetch失敗 {url}: {e}" + (" (やり直し)" if attempt == 1 else ""),
+                  flush=True)
+            if attempt == 1:
+                time.sleep(3)
+    return None
 
 
 def fetch_json(url: str, *, params=None, headers=None):
