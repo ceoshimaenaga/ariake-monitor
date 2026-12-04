@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-04T13:37:22+09:00",
+ "generated_at": "2026-12-04T20:37:21+09:00",
  "events": [
   {
    "venue": "ariake_arena",
@@ -101,6 +101,19 @@
    "open_time": "16:00",
    "start_time": "17:00",
    "end_time": "19:00",
+   "est_attendance": 10000,
+   "scale_label": "推定 (会場の平均的な規模)",
+   "source": "rendered"
+  },
+  {
+   "venue": "ariake_arena",
+   "title": "第10回 ももいろ歌合戦",
+   "url": "https://www.momoclo.net/archives/news/251221_01",
+   "start_date": "2026-12-31",
+   "end_date": "2026-12-31",
+   "open_time": "11:30",
+   "start_time": "13:00",
+   "end_time": "18:00",
    "est_attendance": 10000,
    "scale_label": "推定 (会場の平均的な規模)",
    "source": "rendered"
