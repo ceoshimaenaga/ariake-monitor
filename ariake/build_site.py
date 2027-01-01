@@ -64,6 +64,42 @@ if ("serviceWorker" in navigator) {
 """
 
 
+# アクセス計測 (Cloudflare Web Analytics、2027-01-02 追加)。Cookie は使わない。
+# token は公開ページに載せるためのサイト識別子で、秘密の鍵ではない。
+# 手元の確認用サーバーや github.io では送らないよう、正式ドメインだけに限る。
+# ここは JS を置くだけの方式。Cloudflare のプロキシ (オレンジ雲) はオンにしない。
+ANALYTICS = """<script>
+(function () {
+if (location.hostname === "konzatsu.app" && location.protocol === "https:") {
+  var b = document.createElement("script");
+  b.type = "module";
+  b.src = "https://static.cloudflareinsights.com/beacon.min.js";
+  b.setAttribute("data-cf-beacon", '{"token": "b0fd02b3cb414db4ab7f63ff0b0cd5f6"}');
+  document.head.appendChild(b);
+}
+})();
+</script>
+"""
+
+
+def add_analytics(out: str) -> int:
+    """書き出した全ページの </head> の直前に計測を入れる。"""
+    n = 0
+    for dp, _, names in os.walk(out):
+        for name in names:
+            if not name.endswith(".html"):
+                continue
+            path = os.path.join(dp, name)
+            with open(path, encoding="utf-8") as f:
+                html = f.read()
+            if "data-cf-beacon" in html or "</head>" not in html:
+                continue
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(html.replace("</head>", ANALYTICS + "</head>", 1))
+            n += 1
+    return n
+
+
 def build_page() -> str:
     with open(os.path.join(ROOT, PAGE), encoding="utf-8") as f:
         html = f.read()
@@ -198,6 +234,8 @@ def main() -> None:
 
     n = write_pages(OUT)
     print(f"日ごとのページ: {n} 日分 + sitemap.xml / robots.txt", flush=True)
+
+    print(f"アクセス計測: {add_analytics(OUT)} ページ", flush=True)
 
     # Jekyll に触らせない (_ で始まる名前などを消されないように)
     open(os.path.join(OUT, ".nojekyll"), "w").close()
